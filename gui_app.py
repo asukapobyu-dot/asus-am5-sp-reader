@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import io
 import json
 import os
 import subprocess
@@ -15,22 +16,16 @@ import sys
 import threading
 from typing import Dict, List, Optional, Tuple
 
+_TK_IMPORT_ERROR: Optional[ImportError] = None
 try:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 except ImportError as _tk_err:
-    if __name__ == "__main__":
-        print(
-            "[Error] Python tkinter module is not installed.\n"
-            "  - Debian/Ubuntu: sudo apt install python3-tk\n"
-            "  - Fedora:        sudo dnf install python3-tkinter\n"
-            "  - Or use the zero-dependency CLI directly: python3 read_asusai.py\n"
-            "[错误] 当前 Python 环境缺少 tkinter 模块（Debian/Ubuntu 请运行 sudo apt install python3-tk），"
-            "或直接使用命令行版本 read_asusai.py。",
-            file=sys.stderr,
-        )
-        raise SystemExit(1) from _tk_err
-    raise
+    _TK_IMPORT_ERROR = _tk_err
+    tk = None  # type: ignore[assignment]
+    filedialog = None  # type: ignore[assignment]
+    messagebox = None  # type: ignore[assignment]
+    ttk = None  # type: ignore[assignment]
 
 from bios_checker import BiosCompatReport, check_bios_file
 from read_asusai import (
@@ -46,6 +41,7 @@ from read_asusai import (
     read_uefi_variable,
 )
 from sp_engine import (
+    __version__,
     ASUS_AI_EFIVARFS_FILENAME,
     SKU_BRAND_LUT,
     SP_TEMP_COEFF_PER_C,
@@ -654,10 +650,15 @@ class SpReaderGUI:
     def on_read_nvram(self) -> None:
         if sys.platform == "win32" and not is_windows_admin():
             if messagebox.askyesno(self._tr("uac_title"), self._tr("uac_msg")):
-                script_path = os.path.abspath(__file__)
-                params = subprocess.list2cmdline([script_path, "--lang", self.lang])
+                if getattr(sys, "frozen", False):
+                    params = subprocess.list2cmdline(["--lang", self.lang])
+                    workdir = os.path.dirname(sys.executable)
+                else:
+                    script_path = os.path.abspath(__file__)
+                    params = subprocess.list2cmdline([script_path, "--lang", self.lang])
+                    workdir = os.path.dirname(script_path)
                 rc = ctypes.windll.shell32.ShellExecuteW(
-                    None, "runas", sys.executable, params, os.path.dirname(script_path), 1
+                    None, "runas", sys.executable, params, workdir, 1
                 )
                 if rc > 32:
                     self._on_close()
@@ -842,16 +843,85 @@ def _can_auto_read_linux_efivar() -> bool:
     return os.path.isfile(p) and os.access(p, os.R_OK)
 
 
+class _WindowedSafeArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser safe under Windows PyInstaller --windowed & pythonw (where stdout/stderr are None)."""
+
+    def _print_message(self, message: str, file: Optional[object] = None) -> None:
+        if not message:
+            return
+        target = file if file is not None else sys.stderr
+        if target is None:
+            target = sys.stdout
+        if target is not None and hasattr(target, "write"):
+            target.write(message)
+            return
+        # Windowed GUI process with no console attached: show info dialog cleanly instead of crashing
+        if tk is not None and messagebox is not None:
+            try:
+                tmp_root = tk.Tk()
+                tmp_root.withdraw()
+                messagebox.showinfo("ASUS AM5 SP Reader", message.strip())
+                tmp_root.destroy()
+            except Exception:
+                pass
+
+
+def _print_missing_tk_error() -> None:
+    msg = (
+        "[Error] Python tkinter module is not installed.\n"
+        "  - Debian/Ubuntu: sudo apt install python3-tk\n"
+        "  - Fedora:        sudo dnf install python3-tkinter\n"
+        "  - Or use the zero-dependency CLI directly: python3 read_asusai.py (or asus-sp-reader)\n"
+        "[错误] 当前 Python 环境缺少 tkinter 模块（Debian/Ubuntu 请运行 sudo apt install python3-tk），"
+        "或直接使用命令行版本 read_asusai.py / asus-sp-reader。"
+    )
+    if sys.stderr is not None:
+        print(msg, file=sys.stderr)
+
+
 def main(argv: Optional[list] = None) -> int:
-    parser = argparse.ArgumentParser(description="GUI for Universal ASUS AM5 SP & V/F Prediction Reader")
+    # Guard against PyInstaller --windowed / pythonw.exe having sys.stdout or sys.stderr as None
+    if sys.stdout is None:
+        sys.stdout = io.StringIO()
+    if sys.stderr is None:
+        sys.stderr = io.StringIO()
+
+    parser = _WindowedSafeArgumentParser(description="GUI for Universal ASUS AM5 SP & V/F Prediction Reader")
+    parser.add_argument("dump_file", nargs="?", default=None, help="Optional drag-and-drop 152-byte AsusAI dump file")
     parser.add_argument("--lang", choices=("auto", "zh", "en"), default="auto", help="Initial UI language")
     parser.add_argument("--open", metavar="DUMP_FILE", help="Open a saved 152-byte AsusAI dump file on startup")
+    parser.add_argument("--smoke-test", action="store_true", help="Instantiate UI headless-safely, verify calculation, and exit 0")
+    parser.add_argument("--version", action="version", version=f"asus-am5-sp-reader {__version__}")
     args = parser.parse_args(argv)
 
+    if _TK_IMPORT_ERROR is not None or tk is None:
+        _print_missing_tk_error()
+        return 1
+
     root = tk.Tk()
+    if args.smoke_test:
+        root.withdraw()
+        try:
+            app = SpReaderGUI(root, lang="en")
+            ai = AsusAIData.from_manual_cores([(5450, 1220)] * 8, boot_temp_c=45, fmax_mhz=5600)
+            app.load_ai(ai, None, ("", "", "", None), source="manual-cores")
+            assert app.current_summary is not None and app.current_summary.overall_sp > 0
+            app.toggle_language()
+        finally:
+            root.destroy()
+        return 0
+
     app = SpReaderGUI(root, lang=args.lang)
-    if args.open:
-        root.after(100, lambda: app.open_dump_path(args.open))
+    initial_file = args.open or args.dump_file
+    if initial_file:
+        def _open_initial() -> None:
+            try:
+                app.open_dump_path(initial_file)
+            except Exception as exc:
+                messagebox.showerror("Decode Error", str(exc))
+                app.status_var.set(str(exc))
+
+        root.after(100, _open_initial)
     elif (sys.platform == "win32" and is_windows_admin()) or _can_auto_read_linux_efivar():
         root.after(150, app.on_read_nvram)
     root.mainloop()

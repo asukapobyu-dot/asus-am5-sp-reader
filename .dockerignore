@@ -1,0 +1,13 @@
+.git
+.github
+__pycache__
+*.pyc
+*.bin
+*.cap
+*.CAP
+*.zip
+*.json
+.verifier-ran.json
+dist
+build
+*.egg-info

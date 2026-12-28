@@ -3,7 +3,8 @@
 **English** | [简体中文](README_CN.md)
 
 [![CI](https://github.com/asukapobyu-dot/asus-am5-sp-reader/actions/workflows/ci.yml/badge.svg)](https://github.com/asukapobyu-dot/asus-am5-sp-reader/actions/workflows/ci.yml)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![Release](https://img.shields.io/github/v/release/asukapobyu-dot/asus-am5-sp-reader)](https://github.com/asukapobyu-dot/asus-am5-sp-reader/releases)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -27,9 +28,41 @@ This tool simply reads that 152-byte variable **read-only** from Windows (`GetFi
 
 ---
 
-## Quick Start
+## Download & Quick Start
 
-### 1. Desktop GUI (Windows & Linux, Recommended)
+### Option A: Windows Standalone `.exe` (No Python Required — Recommended for Gamers)
+
+Download the pre-built executable from **[GitHub Releases](https://github.com/asukapobyu-dot/asus-am5-sp-reader/releases)**:
+- `ASUS-AM5-SP-Reader-GUI-v*-win64.exe` — double-click to open the desktop GUI (includes 1-click Windows UAC elevation and English / 中文 toggle).
+- `asus-am5-sp-reader-cli-v*-win64.exe` — standalone command-line tool.
+
+### Option B: Install as a Python Package (`pip`)
+
+```bash
+pip install git+https://github.com/asukapobyu-dot/asus-am5-sp-reader.git
+# Or download the .whl from GitHub Releases and install the exact file:
+# pip install asus_am5_sp_reader-1.0.0-py3-none-any.whl
+
+asus-sp-gui           # Launch GUI
+asus-sp-reader --help # Run CLI
+```
+
+### Option C: GitHub Packages Container (`ghcr.io`)
+
+```bash
+# Cross-platform SP estimate
+docker run --rm ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest --manual 5400,1220,45 --lang en
+
+# Read-only BIOS .CAP / .zip check
+docker run --rm -v "$PWD:/work:ro" ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest --check-bios /work/BIOS.zip
+
+# Linux UEFI efivarfs read-only mount
+docker run --rm -v /sys/firmware/efi/efivars:/sys/firmware/efi/efivars:ro ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest
+```
+
+### Option D: Run from Source (GUI & CLI)
+
+#### 1. Desktop GUI (Windows & Linux)
 
 - **Windows**: Double-click `Launch_GUI.bat` (or run `python gui_app.py`). Click **Read Motherboard NVRAM** — if not elevated, the app offers a standard Windows UAC prompt to relaunch as Administrator.
 - **Linux**: Run `python3 gui_app.py` as your normal desktop user (on most Linux distros `/sys/firmware/efi/efivars/AsusAI-...` is mode `0644` and world-readable — do **not** run `sudo python3 gui_app.py`, as `sudo` resets `DISPLAY`). If your distro restricts `efivarfs`, dump with `sudo python3 read_asusai.py --dump asusai_dump.bin` and open the file in the GUI. (On Debian/Ubuntu, install `sudo apt install python3-tk` if Tkinter is missing.)

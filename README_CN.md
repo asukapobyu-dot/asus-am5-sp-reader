@@ -3,7 +3,8 @@
 [English](README.md) | **简体中文**
 
 [![CI](https://github.com/asukapobyu-dot/asus-am5-sp-reader/actions/workflows/ci.yml/badge.svg)](https://github.com/asukapobyu-dot/asus-am5-sp-reader/actions/workflows/ci.yml)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![Release](https://img.shields.io/github/v/release/asukapobyu-dot/asus-am5-sp-reader)](https://github.com/asukapobyu-dot/asus-am5-sp-reader/releases)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-纯标准库零依赖-brightgreen.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -27,9 +28,41 @@
 
 ---
 
-## 快速上手
+## 下载与快速上手
 
-### 1. 图形界面 GUI（Windows / Linux，推荐新手）
+### 方式一：Windows 免装 Python 独立 `.exe`（最推荐普通玩家）
+
+直接前往 **[GitHub Releases 页面](https://github.com/asukapobyu-dot/asus-am5-sp-reader/releases)** 下载预编译可执行文件：
+- `ASUS-AM5-SP-Reader-GUI-v*-win64.exe` — 双击即开图形界面（内置一键 UAC 提权与中文/英文切换）。
+- `asus-am5-sp-reader-cli-v*-win64.exe` — 独立命令行版本。
+
+### 方式二：Python 包安装（`pip`）
+
+```bash
+pip install git+https://github.com/asukapobyu-dot/asus-am5-sp-reader.git
+# 或从 Releases 下载 .whl 后指定完整文件名本地安装：
+# pip install asus_am5_sp_reader-1.0.0-py3-none-any.whl
+
+asus-sp-gui           # 启动图形界面
+asus-sp-reader --help # 运行命令行
+```
+
+### 方式三：GitHub Packages 容器镜像（`ghcr.io`）
+
+```bash
+# 跨平台参考 SP 估算
+docker run --rm ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest --manual 5400,1220,45 --lang zh
+
+# 只读检测 BIOS .CAP / .zip 兼容性
+docker run --rm -v "$PWD:/work:ro" ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest --check-bios /work/BIOS.zip
+
+# Linux 下只读挂载 efivarfs 直读主板 AsusAI
+docker run --rm -v /sys/firmware/efi/efivars:/sys/firmware/efi/efivars:ro ghcr.io/asukapobyu-dot/asus-am5-sp-reader:latest
+```
+
+### 方式四：源码直接运行（GUI & CLI）
+
+#### 1. 图形界面 GUI（Windows / Linux）
 
 - **Windows**：直接双击 `Launch_GUI.bat`（或运行 `python gui_app.py`）。点击「**直读主板 NVRAM**」，若当前非管理员权限，程序会提示通过系统标准 UAC 以管理员身份重启并自动读取。
 - **Linux**：直接以普通桌面用户运行 `python3 gui_app.py`（绝大多数 Linux 发行版 `/sys/firmware/efi/efivars/AsusAI-...` 为 `0644` 只读权限，普通用户即可直读；**请勿**运行 `sudo python3 gui_app.py`，否则 `sudo` 会清空 `DISPLAY` 导致图形界面无法打开）。若发行版收紧了 `efivarfs` 权限，可用 `sudo python3 read_asusai.py --dump asusai_dump.bin` 导出后在 GUI 打开。（Debian/Ubuntu 若缺少 Tkinter 请运行 `sudo apt install python3-tk`。）

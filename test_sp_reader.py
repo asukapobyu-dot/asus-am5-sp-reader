@@ -152,7 +152,8 @@ class TestSPEngine(unittest.TestCase):
         self.assertEqual(set(s_opt0.dos_thresh_mv.keys()), set(range(1, 9)))
 
     def test_x3d_sku_voltage_cap_stepdown(self) -> None:
-        adj_f, v_mv = sp_engine.calc_vf_voltage_mv(
+        # Default (x3d_setup_compat=False) matches AMITSE 0xf0030 right-sidebar loop (no -60 mV)
+        adj_f_amitse, v_amitse = sp_engine.calc_vf_voltage_mv(
             core_count=8,
             smt_threads=2,
             sku_id=5,
@@ -161,9 +162,31 @@ class TestSPEngine(unittest.TestCase):
             avg_vid_mv=1250,
             target_freq_mhz=5300,
             llc_level=5,
+            x3d_setup_compat=False,
         )
-        self.assertLess(adj_f, 5300)
-        self.assertLessEqual(v_mv, 1000)
+        self.assertLess(adj_f_amitse, 5300)
+        self.assertLessEqual(v_amitse, 1000)
+
+        # x3d_setup_compat=True matches Setup 0x2b878 (-60 mV when avg_freq > 5200 MHz)
+        adj_f_setup, v_setup = sp_engine.calc_vf_voltage_mv(
+            core_count=8,
+            smt_threads=2,
+            sku_id=5,
+            cooler_pts=150,
+            avg_freq_mhz=5400,
+            avg_vid_mv=1250,
+            target_freq_mhz=5300,
+            llc_level=5,
+            x3d_setup_compat=True,
+        )
+        self.assertGreaterEqual(adj_f_setup, adj_f_amitse)
+        self.assertLessEqual(v_setup, 1000)
+
+    def test_version_matches_pyproject(self) -> None:
+        pyproject_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pyproject.toml")
+        with open(pyproject_path, "r", encoding="utf-8") as f:
+            txt = f.read()
+        self.assertIn(f'version = "{sp_engine.__version__}"', txt)
 
     def test_struct_roundtrip_and_dual_ccd_asymmetric(self) -> None:
         freqs = tuple([5500, 5500, 5500, 5300, 5300, 5300, 5700] + [0] * 25)
@@ -437,6 +460,38 @@ class TestBiosChecker(unittest.TestCase):
             self.assertTrue(r.pei_has_hobs)
             self.assertTrue(r.desktop_sp_supported)
 
+    def test_pei_fallback_does_not_override_false_or_match_dxe_modules(self) -> None:
+        # Confirmed False in 3E3B6DC0 must stay False even if a DXE module (file_type=0x07) references both HOB GUIDs
+        pei_empty = zlib.compress(b"\x00" * 40 + b"_FVH" + b"\x00" * 128)
+        ffs_pei = _build_minimal_ffs_file(bios_checker.GUID_FV_BB_COMP, 0x02, [(0x19, pei_empty)])
+        dxe_other = _build_minimal_ffs_file(
+            "11111111-2222-3333-4444-555555555555",
+            0x07,
+            [
+                (
+                    0x10,
+                    bios_checker.guid_to_bytes(bios_checker.GUID_HOB_5457)
+                    + bios_checker.guid_to_bytes(bios_checker.GUID_HOB_233B),
+                )
+            ],
+        )
+        fake_1697_pe = (
+            bios_checker.guid_to_bytes(bios_checker.GUID_ASUS_AI_VAR)
+            + "AsusAI".encode("utf-16le")
+            + b"\x41\xb8\x07\x00\x00\x00\xff\x50\x58"
+        )
+        ffs_1697 = _build_minimal_ffs_file(
+            bios_checker.GUID_ASUS_AI_DRIVER, 0x07, [(0x13, b"\x06\x08"), (0x10, fake_1697_pe)]
+        )
+        fv = _build_minimal_fv(ffs_pei + dxe_other + ffs_1697, fv_size=0x10000)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "pei_false_dxe_refs.cap")
+            with open(p, "wb") as f:
+                f.write(fv)
+            r = bios_checker.check_bios_file(p)
+            self.assertIs(r.pei_has_hobs, False)
+            self.assertFalse(r.desktop_sp_supported)
+
     def test_depex_stack_evaluator_handles_false_or_not(self) -> None:
         g_yes = b"\x11" * 16
         g_no = b"\x22" * 16
@@ -496,10 +551,16 @@ class TestGUIApp(unittest.TestCase):
     def test_gui_load_recalc_empty_spinbox_atomic_rollback_and_dual_ccd(self) -> None:
         try:
             import tkinter as tk
-            import gui_app
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Python tkinter not installed: {exc}")
+
+        # Import gui_app OUTSIDE broad except so any syntax/import bug fails CI loudly
+        import gui_app
+
+        try:
             root = tk.Tk()
-        except (ImportError, Exception) as exc:
-            self.skipTest(f"Tkinter display unavailable: {exc}")
+        except tk.TclError as exc:
+            self.skipTest(f"Graphical display unavailable: {exc}")
         root.withdraw()
         try:
             app = gui_app.SpReaderGUI(root, lang="en")
@@ -546,6 +607,34 @@ class TestGUIApp(unittest.TestCase):
             self.assertEqual(len(app.core_tree.get_children()), 8)
         finally:
             root.destroy()
+
+    def test_gui_windowed_none_stdio_and_smoke_test_flag(self) -> None:
+        try:
+            import tkinter as tk
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Python tkinter not installed: {exc}")
+
+        import gui_app
+
+        try:
+            probe = tk.Tk()
+            probe.destroy()
+        except tk.TclError as exc:
+            self.skipTest(f"Graphical display unavailable: {exc}")
+
+        # Simulate Windows PyInstaller --windowed / pythonw where sys.stdout & sys.stderr are None
+        orig_out, orig_err = sys.stdout, sys.stderr
+        try:
+            sys.stdout = None
+            sys.stderr = None
+            with self.assertRaises(SystemExit) as cm:
+                gui_app.main(["--version"])
+            self.assertEqual(cm.exception.code, 0)
+        finally:
+            sys.stdout, sys.stderr = orig_out, orig_err
+
+        # Verify --smoke-test flag exits 0 cleanly
+        self.assertEqual(gui_app.main(["--smoke-test"]), 0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asus-am5-sp-reader"
+version = "1.0.0"
+description = "Zero-mod, read-only ASUS AM5 desktop SP score & V/F prediction reader (GUI + CLI, Windows/Linux), BIOS compatibility checker & cross-platform AM5 estimator"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    {name = "asukapobyu-dot"},
+]
+keywords = [
+    "asus",
+    "am5",
+    "ryzen",
+    "silicon-prediction",
+    "sp-score",
+    "uefi",
+    "nvram",
+    "bios",
+    "overclocking",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Hardware",
+    "Topic :: Utilities",
+]
+
+[project.urls]
+Homepage = "https://github.com/asukapobyu-dot/asus-am5-sp-reader"
+Repository = "https://github.com/asukapobyu-dot/asus-am5-sp-reader"
+Issues = "https://github.com/asukapobyu-dot/asus-am5-sp-reader/issues"
+Releases = "https://github.com/asukapobyu-dot/asus-am5-sp-reader/releases"
+
+[project.scripts]
+asus-sp-reader = "read_asusai:main"
+
+[project.gui-scripts]
+asus-sp-gui = "gui_app:main"
+
+[tool.setuptools]
+py-modules = ["sp_engine", "bios_checker", "read_asusai", "gui_app"]

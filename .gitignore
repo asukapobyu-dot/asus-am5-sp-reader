@@ -7,11 +7,17 @@ asusai_dump.bin
 *.json
 !sample*.json
 
-# Internal verification & Python caches
+# Internal verification, build outputs & Python caches
 .verifier-ran.json
 __pycache__/
 *.py[cod]
 *$py.class
+dist/
+build/
+*.egg-info/
+*.whl
+*.tar.gz
+*.spec
 .pytest_cache/
 .mypy_cache/
 .vscode/

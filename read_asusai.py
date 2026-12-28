@@ -27,6 +27,7 @@ from typing import List, Optional, Tuple
 
 from bios_checker import BiosCompatReport, check_bios_file
 from sp_engine import (
+    __version__,
     ASUS_AI_EFIVARFS_FILENAME,
     ASUS_AI_STRUCT_SIZE,
     ASUS_AI_VAR_NAME,
@@ -250,6 +251,7 @@ def _query_host_info() -> Tuple[str, str, str, Optional[str]]:
                 text=True,
                 timeout=5,
                 check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             lines = [ln.strip() for ln in res.stdout.splitlines() if "|" in ln]
             if lines:
@@ -575,6 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dos-freq", type=int, default=None, help="Optional target frequency (MHz) for V Req for Dos Thresh (AMITSE 0xf0388)")
     p.add_argument("--lang", choices=("auto", "zh", "en"), default="auto", help="Output language (auto / zh / en)")
     p.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
 

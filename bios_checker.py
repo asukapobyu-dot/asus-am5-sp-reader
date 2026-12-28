@@ -411,14 +411,19 @@ def check_bios_file(path: str) -> BiosCompatReport:
                         pei_has_hobs = False
             if pei_has_hobs is True:
                 break
-    if pei_has_hobs is not True:
-        has_54_in_mods = any(
-            k != GUID_ASUS_AI_DRIVER and any(g_hob54 in m.blob for m in v) for k, v in mods.items()
+    # Fallback ONLY when 3E3B6DC0 was absent or not Zlib-decompressible (never override confirmed False);
+    # restrict fallback scan to PEI FFS file types (0x04=PEI_CORE, 0x06=PEIM, 0x08=COMBINED_PEIM_DRIVER).
+    if pei_has_hobs is None:
+        pei_types = (0x04, 0x06, 0x08)
+        has_54_in_pei = any(
+            k != GUID_ASUS_AI_DRIVER and any(m.file_type in pei_types and g_hob54 in m.blob for m in v)
+            for k, v in mods.items()
         )
-        has_23_in_mods = any(
-            k != GUID_ASUS_AI_DRIVER and any(g_hob23 in m.blob for m in v) for k, v in mods.items()
+        has_23_in_pei = any(
+            k != GUID_ASUS_AI_DRIVER and any(m.file_type in pei_types and g_hob23 in m.blob for m in v)
+            for k, v in mods.items()
         )
-        if has_54_in_mods and has_23_in_mods:
+        if has_54_in_pei and has_23_in_pei:
             pei_has_hobs = True
 
     if pei_has_hobs is None:

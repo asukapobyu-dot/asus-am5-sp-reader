@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.10", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,14 +22,62 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run unit & GUI tests (Linux headless Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a python -W error -m unittest test_sp_reader.py -v
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a python -W error -m unittest test_sp_reader.py -v
       - name: Run unit & GUI tests (Windows)
         if: runner.os == 'Windows'
-        run: python -W error -m unittest test_sp_reader.py -v
-      - name: Smoke test CLI cross-platform & cp1252 encoding safety
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -W error -m unittest test_sp_reader.py -v
+      - name: Smoke test CLI & cp1252 UTF-8 encoding safety (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
         env:
           PYTHONIOENCODING: cp1252
         run: |
+          set -euo pipefail
+          python read_asusai.py --version
           python read_asusai.py --manual 5400,1220,45 --lang en
+          python read_asusai.py --manual 5400,1220,45 --lang zh
           python read_asusai.py --manual 5400,1220,45 --json
-          python read_asusai.py --manual-cores "5425/1220,5400/1230,5450/1210,5375/1245" --temp 45 --fmax 5600 --lang en
+          python read_asusai.py --manual-cores "5425/1220,5400/1230,5450/1210,5375/1245" --temp 45 --fmax 5600 --lang zh
+          xvfb-run -a python gui_app.py --smoke-test
+      - name: Smoke test CLI & cp1252 UTF-8 encoding safety (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: cp1252
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python read_asusai.py --version
+          python read_asusai.py --manual 5400,1220,45 --lang en
+          python read_asusai.py --manual 5400,1220,45 --lang zh
+          python read_asusai.py --manual 5400,1220,45 --json
+          python read_asusai.py --manual-cores "5425/1220,5400/1230,5450/1210,5375/1245" --temp 45 --fmax 5600 --lang zh
+          python gui_app.py --smoke-test
+      - name: Verify PEP 517 package install & entry points (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip "setuptools>=77"
+          python -m pip install --no-build-isolation --no-deps .
+          asus-sp-reader --version
+          asus-sp-reader --manual 5400,1220,45 --lang zh
+          xvfb-run -a asus-sp-gui --smoke-test
+      - name: Verify PEP 517 package install & entry points (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --upgrade pip "setuptools>=77"
+          python -m pip install --no-build-isolation --no-deps .
+          asus-sp-reader --version
+          asus-sp-reader --manual 5400,1220,45 --lang zh
+          asus-sp-gui --smoke-test

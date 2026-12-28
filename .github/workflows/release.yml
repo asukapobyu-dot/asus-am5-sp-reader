@@ -1,0 +1,270 @@
+name: Release & Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag matching __version__ (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build-python-and-portable:
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate tag vs __version__ and pyproject.toml
+        id: meta
+        shell: bash
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="$RAW_TAG"
+          VER="${TAG#v}"
+          IS_PRE="false"
+          if [[ "$VER" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          python - "$VER" <<'PY'
+          import sys, tomllib
+          import sp_engine
+          tag_ver = sys.argv[1]
+          base_tag = tag_ver.split("-", 1)[0]
+          with open("pyproject.toml", "rb") as f:
+              pkg_ver = tomllib.load(f)["project"]["version"]
+          if sp_engine.__version__ != pkg_ver:
+              raise SystemExit(f"Version mismatch: sp_engine={sp_engine.__version__} != pyproject={pkg_ver}")
+          if base_tag != pkg_ver:
+              raise SystemExit(f"Tag {tag_ver} does not match project version {pkg_ver}")
+          print(f"VERSION_GATE_OK tag={tag_ver} pkg={pkg_ver}")
+          PY
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+      - name: Run full test suite before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a python -W error -m unittest test_sp_reader.py -v
+      - name: Build Python Wheel & sdist (PEP 517)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip build "setuptools>=77"
+          python -m build --outdir release-assets
+      - name: Verify both .whl and .tar.gz installs & entry points in isolated venvs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/venv-whl
+          /tmp/venv-whl/bin/pip install release-assets/*.whl
+          /tmp/venv-whl/bin/asus-sp-reader --version
+          /tmp/venv-whl/bin/asus-sp-reader --manual 5400,1220,45 --lang zh
+          xvfb-run -a /tmp/venv-whl/bin/asus-sp-gui --smoke-test
+
+          python -m venv /tmp/venv-sdist
+          /tmp/venv-sdist/bin/pip install --upgrade pip "setuptools>=77"
+          /tmp/venv-sdist/bin/pip install --no-build-isolation release-assets/*.tar.gz
+          /tmp/venv-sdist/bin/asus-sp-reader --version
+          /tmp/venv-sdist/bin/asus-sp-reader --manual 5400,1220,45 --lang en
+      - name: Build portable source ZIP archive (including test_sp_reader.py)
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          STAGE="asus-am5-sp-reader-${TAG_NAME}-portable"
+          mkdir -p "$STAGE/docs"
+          cp sp_engine.py bios_checker.py read_asusai.py gui_app.py test_sp_reader.py \
+             Launch_GUI.bat Run_Read_SP_Admin.bat Check_BIOS_Compat.bat \
+             README.md README_CN.md LICENSE pyproject.toml "$STAGE/"
+          cp docs/*.md "$STAGE/docs/"
+          zip -r "release-assets/${STAGE}.zip" "$STAGE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-and-portable
+          path: release-assets/*
+
+  build-windows-exe:
+    needs: [build-python-and-portable]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run full test suite on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -W error -m unittest test_sp_reader.py -v
+      - name: Build standalone Windows GUI & CLI executables (PyInstaller)
+        env:
+          TAG_NAME: ${{ needs.build-python-and-portable.outputs.tag_name }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --upgrade pip pyinstaller
+          $guiName = "ASUS-AM5-SP-Reader-GUI-$env:TAG_NAME-win64"
+          $cliName = "asus-am5-sp-reader-cli-$env:TAG_NAME-win64"
+          pyinstaller --onefile --windowed --clean --name $guiName gui_app.py
+          pyinstaller --onefile --console --clean --name $cliName read_asusai.py
+          New-Item -ItemType Directory -Force -Path win-assets | Out-Null
+          Copy-Item "dist\$guiName.exe" "win-assets\"
+          Copy-Item "dist\$cliName.exe" "win-assets\"
+      - name: Smoke test BOTH Windows CLI and GUI executables (including cp1252 UTF-8)
+        env:
+          TAG_NAME: ${{ needs.build-python-and-portable.outputs.tag_name }}
+          PYTHONIOENCODING: cp1252
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $cliExe = ".\win-assets\asus-am5-sp-reader-cli-$env:TAG_NAME-win64.exe"
+          $guiExe = ".\win-assets\ASUS-AM5-SP-Reader-GUI-$env:TAG_NAME-win64.exe"
+          & $cliExe --version
+          & $cliExe --manual 5400,1220,45 --lang en
+          & $cliExe --manual 5400,1220,45 --lang zh
+          & $cliExe --manual 5400,1220,45 --json
+          & $cliExe --manual-cores "5425/1220,5400/1230,5450/1210,5375/1245" --temp 45 --fmax 5600 --lang zh
+          & $guiExe --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: win-assets/*.exe
+
+  publish-package-ghcr:
+    needs: [build-python-and-portable, build-windows-exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build local linux/amd64 container & smoke test before pushing
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t asus-am5-sp-reader:smoke .
+          docker run --rm asus-am5-sp-reader:smoke --version
+          docker run --rm asus-am5-sp-reader:smoke --manual 5400,1220,45 --lang zh
+          # Default no-arg run must attempt efivarfs read (exits 1 when efivars absent), NOT print --help (exit 0)
+          if docker run --rm asus-am5-sp-reader:smoke; then
+            echo "ERROR: expected exit 1 when efivarfs is absent, got 0" >&2
+            exit 1
+          fi
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute explicit GHCR tags (works on both tag push and workflow_dispatch)
+        id: tags
+        shell: bash
+        env:
+          REPO_LOWER: ${{ github.repository }}
+          VER: ${{ needs.build-python-and-portable.outputs.version }}
+          IS_PRE: ${{ needs.build-python-and-portable.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          IMG="ghcr.io/${REPO_LOWER,,}"
+          MAJOR_MINOR="$(echo "$VER" | awk -F. '{print $1"."$2}')"
+          {
+            echo "tags<<EOF"
+            echo "${IMG}:${VER}"
+            if [[ "$IS_PRE" != "true" ]]; then
+              echo "${IMG}:${MAJOR_MINOR}"
+              echo "${IMG}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build and push multi-arch (amd64 + arm64) OCI package to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          provenance: false
+
+  create-release:
+    needs: [build-python-and-portable, build-windows-exe, publish-package-ghcr]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: collected
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd collected
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.build-python-and-portable.outputs.tag_name }}
+          VER: ${{ needs.build-python-and-portable.outputs.version }}
+          IS_PRE: ${{ needs.build-python-and-portable.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          cat <<EOF > release_notes.md
+          ## ASUS AM5 SP Score & V/F Prediction Reader ${TAG_NAME}
+
+          Zero-mod, strictly read-only desktop tool (GUI + CLI, Windows & Linux) to read AMD Ryzen 7000/9000 Silicon Prediction (SP) scores, per-core SP, Recommended Boost Frequency, Heavy Freq, and LLC Level 1–8 V/F voltage predictions from stock ASUS AM5 BIOSes — plus a read-only BIOS compatibility checker and cross-platform AM5 estimator (MSI / Gigabyte / ASRock).
+
+          ### Downloads / 下载选择
+          - **Windows Users (No Python Required / 无需安装 Python)**:
+            - \`ASUS-AM5-SP-Reader-GUI-${TAG_NAME}-win64.exe\` — Double-click GUI (EN / 中文 live switch, 1-click UAC elevation).
+            - \`asus-am5-sp-reader-cli-${TAG_NAME}-win64.exe\` — Standalone Windows CLI executable.
+          - **Python Package (\`pip install\`)**:
+            - \`asus_am5_sp_reader-${VER}-py3-none-any.whl\` / \`asus_am5_sp_reader-${VER}.tar.gz\` — Install with \`pip install asus_am5_sp_reader-${VER}-py3-none-any.whl\` for \`asus-sp-reader\` and \`asus-sp-gui\` commands.
+          - **Portable Source ZIP**:
+            - \`asus-am5-sp-reader-${TAG_NAME}-portable.zip\` — Pure Python stdlib scripts, Windows \`.bat\` launchers, unit tests, and bilingual docs.
+          - **GitHub Container Package (GHCR, \`linux/amd64\` & \`linux/arm64\`)**:
+            \`\`\`bash
+            docker run --rm ghcr.io/asukapobyu-dot/asus-am5-sp-reader:${VER} --manual 5400,1220,45 --lang en
+            \`\`\`
+          - **Checksums**: Verify downloads against \`SHA256SUMS.txt\`.
+          EOF
+
+          EXTRA_FLAGS=()
+          if [[ "$IS_PRE" == "true" ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" collected/* --clobber
+            gh release edit "$TAG_NAME" --notes-file release_notes.md "${EXTRA_FLAGS[@]}"
+          else
+            gh release create "$TAG_NAME" collected/* \
+              --target "$GITHUB_SHA" \
+              --title "ASUS AM5 SP Reader ${TAG_NAME}" \
+              --notes-file release_notes.md \
+              "${EXTRA_FLAGS[@]}"
+          fi

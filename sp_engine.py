@@ -18,6 +18,8 @@ import re
 import struct
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+__version__ = "1.0.0"
+
 ASUS_AI_VAR_NAME = "AsusAI"
 ASUS_AI_VENDOR_GUID = "{0C278104-0FB9-4A12-9A37-8FF3B80E122E}"
 ASUS_AI_EFIVARFS_FILENAME = "AsusAI-0c278104-0fb9-4a12-9a37-8ff3b80e122e"
@@ -422,8 +424,10 @@ def calc_vf_voltage_mv(
     llc_level: int = 5,
     optimism_scale: int = 100,
     apply_x3d_cap: bool = True,
+    x3d_setup_compat: bool = False,
 ) -> Tuple[int, int]:
-    """Bit-exact port of Setup 0x2b878 & AMITSE 0xf0030 (and AMITSE 0xf0388..0xf058b when apply_x3d_cap=False).
+    """Bit-exact port of AMITSE 0xf0030 (apply_x3d_cap=True, x3d_setup_compat=False),
+    Setup 0x2b878 (x3d_setup_compat=True), and AMITSE 0xf0388..0xf058b (apply_x3d_cap=False).
 
     Returns (adjusted_target_freq_mhz, predicted_voltage_mv_raw).
     """
@@ -443,16 +447,16 @@ def calc_vf_voltage_mv(
         matched_row, sku, core_count, smt_threads, avg_freq_mhz, avg_vid_mv, tf, llc_level, eff
     )
 
-    # Setup 0x2b907..0x2ba76 & AMITSE 0xf00bf..0xf0224: SKU {5, 6, 7} (7800X3D/7900X3D/7950X3D)
-    # 1.000V cap loop. Both firmware modules reuse the initial matched_row across iterations;
-    # Setup 0x2ba63 additionally subtracts 60 mV when avg_freq > 5200 MHz (omitted in AMITSE 0xf021d).
+    # AMITSE 0xf00bf..0xf0224 & Setup 0x2b907..0x2ba76: SKU {5, 6, 7} (7800X3D/7900X3D/7950X3D)
+    # 1.000V cap loop reusing initial matched_row. Default (x3d_setup_compat=False) matches
+    # AMITSE 0xf0030 right-sidebar Prediction panel; set x3d_setup_compat=True for Setup 0x2ba63 (-60 mV).
     if apply_x3d_cap and sku in (5, 6, 7):
         while v_mv > 1000 and tf > 25:
             tf -= 25
             v_mv = _eval_vf_bucket(
                 matched_row, sku, core_count, smt_threads, avg_freq_mhz, avg_vid_mv, tf, llc_level, eff
             )
-            if avg_freq_mhz > 5200:
+            if x3d_setup_compat and avg_freq_mhz > 5200:
                 v_mv -= 60
 
     return tf, v_mv
