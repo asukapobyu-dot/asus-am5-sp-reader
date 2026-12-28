@@ -80,4 +80,5 @@ jobs:
           python -m pip install --no-build-isolation --no-deps .
           asus-sp-reader --version
           asus-sp-reader --manual 5400,1220,45 --lang zh
-          asus-sp-gui --smoke-test
+          $p = Start-Process -FilePath "asus-sp-gui" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "asus-sp-gui smoke test failed with exit code $($p.ExitCode)" }
