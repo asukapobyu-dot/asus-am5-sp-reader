@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.10", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit & GUI tests (Linux headless Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -W error -m unittest test_sp_reader.py -v
+      - name: Run unit & GUI tests (Windows)
+        if: runner.os == 'Windows'
+        run: python -W error -m unittest test_sp_reader.py -v
+      - name: Smoke test CLI cross-platform & cp1252 encoding safety
+        env:
+          PYTHONIOENCODING: cp1252
+        run: |
+          python read_asusai.py --manual 5400,1220,45 --lang en
+          python read_asusai.py --manual 5400,1220,45 --json
+          python read_asusai.py --manual-cores "5425/1220,5400/1230,5450/1210,5375/1245" --temp 45 --fmax 5600 --lang en

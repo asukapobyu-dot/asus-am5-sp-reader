@@ -1,0 +1,20 @@
+# Personal hardware dumps & BIOS images (never commit)
+asusai_dump.bin
+*.bin
+*.cap
+*.CAP
+*.zip
+*.json
+!sample*.json
+
+# Internal verification & Python caches
+.verifier-ran.json
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
